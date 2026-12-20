@@ -14,7 +14,7 @@ import { N8AOPostPass } from 'n8ao';
 
 const $ = (id) => document.getElementById(id);
 const LEVELS = ['Ground floor', 'Upper floor', 'Terrace'];
-// feet heights: the terrace floor is at 6.40 m, the laundry roof deck at 9.02 m (build/house.ifc)
+// feet heights: the terrace floor is at 6.62 m, the laundry roof deck at 9.02 m (build/house.ifc)
 const TERRACE_Y = 6.0, DECK_Y = 8.5;
 const LOOK = 0.0022, LOOK_TOUCH = 0.0042, FOV_MIN = 35, FOV_MAX = 75;
 const RENDER = new URLSearchParams(location.search).get('render') !== '0'; // ?render=0: input and physics only, so software GL keeps 60 Hz
@@ -46,31 +46,61 @@ scene.add(hemi, sun, sun.target);
 renderer.toneMappingExposure = 0.7;
 let composer = null;
 
-new HDRLoader().load('../assets/hdri/kloofendal_48d_partly_cloudy_puresky_2k.hdr', (tex) => {
+// The sky HDRI is fetched once the house can be walked so it never competes with the initial scene download.
+const loadSky = () => new HDRLoader().load('../assets/hdri/kloofendal_48d_partly_cloudy_puresky_2k.hdr', (tex) => {
   tex.mapping = THREE.EquirectangularReflectionMapping;
   scene.environment = tex;
   scene.background = tex;
   scene.environmentIntensity = 0.9;
 });
+// Gentle interior dome fill light used only while seated inside a car cockpit.
+const cabinLight = new THREE.PointLight(0xfff7ee, 0, 3.2, 2);
+scene.add(cabinLight);
 
 // ---------- world state ----------
-const world = { rooms: [], spaces: [], bulbSpots: [], roleBoxes: [], walls: [], doors: [], spawns: new Map(), center: new THREE.Vector3(), radius: 12, phys: null, nav: null };
+const world = { rooms: [], spaces: [], bulbSpots: [], roleBoxes: [], walls: [], doors: [], spawns: new Map(), center: new THREE.Vector3(), radius: 12, phys: null, nav: null,
+  deep: [], partLights: [], vehicles: [] }; // sunken spaces the fall guard allows (cistern); lights linked to openable parts; parked cars
 const view = { pitch: 0, fov: 60, locked: false };
 const keys = new Set();
 let orbit = null, hasLocked = false, lastRoom = 'Street', minimap = null, planLevel = 0, planHover = null;
 // Touch mode: a coarse primary pointer, or the first finger that touches the screen (hybrid laptops start in mouse mode).
 let touchMode = matchMedia('(pointer: coarse)').matches || ('ontouchstart' in window && !matchMedia('(pointer: fine)').matches);
-const setTouchMode = (on) => { touchMode = on; document.body.classList.toggle('touch', on); touch.setEnabled(machine.state === 'walk', on); };
+const setTouchMode = (on) => { touchMode = on; document.body.classList.toggle('touch', on); touch.setEnabled(machine.state === 'walk' || machine.state === 'seated', on); };
 const touch = initTouch({
   surface: renderer.domElement,
-  onLook: (dx, dy) => { if (machine.state === 'walk' && world.phys) { world.phys.player.yaw -= dx * LOOK_TOUCH; view.pitch = THREE.MathUtils.clamp(view.pitch - dy * LOOK_TOUCH, -1.45, 1.45); } },
-  onInteract: () => window.houseInteract?.interact(),
+  onLook: (dx, dy) => {
+    if (machine.state === 'seated') { seat.yaw -= dx * LOOK_TOUCH; view.pitch = THREE.MathUtils.clamp(view.pitch - dy * LOOK_TOUCH, -1.2, 1.0); return; }
+    if (machine.state === 'walk' && world.phys) { world.phys.player.yaw -= dx * LOOK_TOUCH; view.pitch = THREE.MathUtils.clamp(view.pitch - dy * LOOK_TOUCH, -1.45, 1.45); }
+  },
+  onInteract: () => (machine.state === 'seated' ? stand() : window.houseInteract?.interact()),
 });
 document.body.classList.toggle('touch', touchMode);
 addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch' && !touchMode) setTouchMode(true); }, { capture: true });
 
 const machine = createMachine(onChange);
 const send = (e, a) => machine.send(e, a);
+
+// ---------- getting into the parked Teslas ----------
+// Driver's eye and standing spot outside the driver's door, in each car's local glTF frame (x to driver side, y up, z to nose).
+const SEATS = {
+  'Tesla Cybertruck': { eye: [0.415, 1.34, 0.34], exit: [1.40, 0.0, 0.25], light: [0.0, 1.50, 0.15] },
+  'Tesla Model 3': { eye: [0.37, 1.17, -0.08], exit: [1.48, 0.0, -0.08], light: [0.0, 1.24, 0.0] },
+};
+let seat = null;
+const seatPoint = (k) => new THREE.Vector3(...SEATS[seat.label][k]).applyMatrix4(seat.node.matrixWorld);
+addEventListener('house:vehicle', (ev) => {
+  if (machine.state !== 'walk') return;
+  const { node, label } = ev.detail;
+  if (!SEATS[label]) return;
+  node.updateMatrixWorld(true);
+  const f = new THREE.Vector3(0, 0, 1).transformDirection(node.matrixWorld);
+  seat = { node, label, yaw: Math.atan2(-f.x, -f.z) };
+  send('sit');
+});
+function stand() {
+  if (machine.state !== 'seated') return;
+  setTimeout(() => send('stand'), 0); // after this key event so the E that exits does not immediately re-enter
+}
 
 // ---------- rooms ----------
 function roomAt(p) {
@@ -154,7 +184,9 @@ function onChange(next, prev, event, arg) {
   document.body.classList.toggle('walking', next === 'walk');
   // every transition drops held keys and fingers: nothing can stay pressed behind a menu or a lost pointer lock
   if (prev !== next || event === 'teleport') release();
-  touch.setEnabled(next === 'walk', touchMode);
+  touch.setEnabled(next === 'walk' || next === 'seated', touchMode);
+  const actBtn = $('actBtn');
+  if (actBtn) actBtn.textContent = next === 'seated' ? 'Exit' : 'Open';
   if (next === 'paused') openPlan();
   $('loading').style.display = next === 'loading' ? '' : 'none';
   if (next === 'error') $('error').style.display = 'grid';
@@ -168,6 +200,18 @@ function onChange(next, prev, event, arg) {
       orbit.target.copy(world.center);
       orbit.update();
     }
+  }
+  if (next === 'seated') {
+    view.pitch = -0.10;
+    $('roomName').textContent = `Inside ${seat.label}`;
+    $('levelName').textContent = touchMode ? 'Tap Exit to get out; drag to look around' : 'E to get out; look around with the mouse';
+    $('floorChip').textContent = '';
+  }
+  if (next === 'walk' && event === 'stand') {
+    const ex = seatPoint('exit'), p = world.phys.player;
+    p.setFeet(ex.x, ex.y + 0.02, ex.z);
+    p.yaw = seat.yaw;
+    view.pitch = 0;
   }
   if (next === 'walk') {
     if (event === 'enterWalk') placeAt('Street');
@@ -200,12 +244,18 @@ document.addEventListener('pointerlockchange', () => {
 addEventListener('blur', release);
 document.addEventListener('visibilitychange', release);
 document.addEventListener('mousemove', (e) => {
-  if (machine.state !== 'walk' || Math.abs(e.movementX) > 250 || Math.abs(e.movementY) > 250) return; // ignore browser spikes
+  if (Math.abs(e.movementX) > 250 || Math.abs(e.movementY) > 250) return; // ignore browser spikes
+  if (machine.state === 'seated' && (view.locked || e.buttons === 1)) {
+    seat.yaw -= e.movementX * LOOK;
+    view.pitch = THREE.MathUtils.clamp(view.pitch - e.movementY * LOOK, -1.2, 1.0);
+    return;
+  }
+  if (machine.state !== 'walk') return;
   world.phys.player.yaw -= e.movementX * LOOK;
   view.pitch = THREE.MathUtils.clamp(view.pitch - e.movementY * LOOK, -1.45, 1.45);
 });
 renderer.domElement.addEventListener('click', () => {
-  if (machine.state === 'walk' && !view.locked && !touchMode) renderer.domElement.requestPointerLock?.()?.catch?.(() => {});
+  if ((machine.state === 'walk' || machine.state === 'seated') && !view.locked && !touchMode) renderer.domElement.requestPointerLock?.()?.catch?.(() => {});
 });
 addEventListener('wheel', (e) => {
   if (machine.state !== 'walk') return;
@@ -221,7 +271,8 @@ addEventListener('keydown', (e) => {
   if (e.metaKey) keys.clear(); // macOS sends no keyup for keys released while Cmd is down
   if (e.repeat) return;
   keys.add(e.code);
-  if (e.code === 'KeyM') send(machine.state === 'paused' ? 'resume' : 'pause');
+  if (e.code === 'KeyE' && machine.state === 'seated') stand();
+  else if (e.code === 'KeyM') send(machine.state === 'paused' ? 'resume' : 'pause');
   else if (e.code === 'KeyR') send('unstick');
   else if (e.code === 'KeyH') $('help').classList.toggle('mini');
 });
@@ -302,8 +353,8 @@ function frame(now) {
           if (p.feet.distanceTo(anchor) < 0.01) { stuckT = 0; send('unstick'); } else { anchor.copy(p.feet); stuckT = 0; }
         }
       } else { stuckT = 0; anchor.copy(p.feet); }
-      // fall guard
-      if (p.feet.y < -1) send('unstick');
+      // fall guard: allow descending below ground only inside a sunken space named in the GLB (the cistern)
+      if (p.feet.y < -1 && !world.deep.some((b) => p.feet.x > b.min.x && p.feet.x < b.max.x && p.feet.z > b.min.z && p.feet.z < b.max.z && p.feet.y > b.min.y - 0.5)) send('unstick');
     }
     // The body climbs a tread in one step, the eye eases up to it: a stair reads as a ramp, not as sixteen small jolts.
     // A jump over half a metre (teleport, unstick) snaps.
@@ -326,6 +377,11 @@ function frame(now) {
       mapT = now;
       minimap.draw($('minimap'), fl, { feet: [p.feet.x, p.feet.y, p.feet.z], yaw: p.yaw, room: curRoom }, { labels: false, pad: 4 });
     }
+  } else if (st === 'seated') {
+    const eye = seatPoint('eye');
+    camera.position.copy(eye);
+    camera.rotation.set(view.pitch, seat.yaw, 0, 'YXZ');
+    cabinLight.position.copy(seatPoint('light'));
   } else if (st === 'orbit') {
     $('roomName').textContent = 'Outside view';
     $('levelName').textContent = touchMode ? 'Drag to orbit, pinch to zoom' : 'Drag to orbit, scroll to zoom, Tab to walk in';
@@ -340,8 +396,9 @@ function frame(now) {
 function updateLight() {
   const eye = camera.position;
   const inside = machine.state === 'walk' && !OPEN_AIR.test(curRoom);
-  scene.environmentIntensity = inside ? 0.2 : machine.state === 'walk' ? 0.6 : 0.9;
+  scene.environmentIntensity = inside ? 0.2 : machine.state === 'walk' || machine.state === 'seated' ? 0.6 : 0.9;
   sun.intensity = inside ? 2.2 : 3.0;
+  cabinLight.intensity = machine.state === 'seated' ? 2.4 : 0;
   const lit = world.bulbSpots.map((s) => ({ s, d: s.pos.distanceTo(eye) })).sort((a, b) => a.d - b.d).slice(0, bulbs.length);
   bulbs.forEach((b, i) => {
     const l = lit[i];
@@ -383,6 +440,10 @@ window.house = {
     return Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1 && v.z < 1;
   },
   get frames() { return frames; },
+  /** Current driver's seat state when seated in a car, for viewer/test_seat.py. */
+  get seat() { return machine.state === 'seated' && seat ? { label: seat.label, eye: seatPoint('eye').toArray(), yaw: seat.yaw } : null; },
+  /** Lights linked to an openable part (the cistern hatch) and their current intensity, for viewer/test_cistern.py. */
+  get partLights() { return world.partLights.map((l) => ({ gate: l.gate, intensity: l.light.intensity })); },
   /** Physics seconds simulated while walking (tests time flights with it, not with the wall clock). */
   get clock() { return clock; },
   /** Route over the real collision world from the current feet to the first reachable target [x, z, y?] (glTF metres). Null = none. */
@@ -426,9 +487,9 @@ window.house = {
 
 // ---------- load ----------
 async function load() {
+  // the site serves a meshopt-compressed copy (tools/web/optimize.mjs); ?glb= picks another file for side-by-side proofs
+  const url = new URLSearchParams(location.search).get('glb') || '../build/house.glb';
   const gltf = await new Promise((res, rej) => {
-    // the site serves a meshopt-compressed copy (tools/web/optimize.mjs); ?glb= picks another file for side-by-side proofs
-    const url = new URLSearchParams(location.search).get('glb') || '../build/house.glb';
     new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load(url, res, (e) => {
       if (e.total) $('bar').firstElementChild.style.width = `${(100 * e.loaded / e.total).toFixed(0)}%`;
     }, rej);
@@ -451,6 +512,7 @@ async function load() {
       (u.ifc === 'IfcWall' ? world.walls : world.doors).push({ min: bx.min.toArray(), max: bx.max.toArray() });
     }
     if (u.role) { const bx = new THREE.Box3().setFromObject(o); world.roleBoxes.push({ role: u.role, name: o.name, min: bx.min.toArray(), max: bx.max.toArray(), center: bx.getCenter(new THREE.Vector3()).toArray() }); }
+    if (u.role === 'car') world.vehicles.push(o);
     if (o.isMesh) {
       // in the web copy each mesh sits on an unnamed child (extras mesh_of) of its IFC node, which holds the extras
       const own = o.userData.mesh_of ? o.parent.userData : u;
@@ -479,8 +541,30 @@ async function load() {
   Object.assign(sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 1, far: 140 });
   sun.shadow.camera.updateProjectionMatrix();
 
+  world.deep = world.spaces.filter((s) => /cistern/i.test(s.name)).map((s) => s.box);
+  // Lights linked to an openable part (the cistern's 12 V LED lights glow only while its hatch is open); off at load
+  root.traverse((o) => {
+    const gate = o.userData.light_of;
+    if (!gate || o.userData.mesh_of) return;
+    const c = new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3());
+    const light = new THREE.PointLight(0xfff2e0, 0, 5, 2);
+    light.position.set(c.x, c.y - 0.15, c.z);
+    scene.add(light);
+    const lenses = [];
+    o.traverse((m) => { if (m.isMesh) for (const mt of [m.material].flat()) if (/cistern_lens/.test(mt.name)) lenses.push(mt); });
+    world.partLights.push({ gate: String(gate).replace(/ /g, '_'), light, lenses });
+  });
+  addEventListener('house:part', (ev) => {
+    const { name, open } = ev.detail;
+    world.phys?.player.gates.set(name, open);
+    for (const l of world.partLights) {
+      if (l.gate !== name) continue;
+      l.light.intensity = open ? 3 : 0;
+      for (const m of l.lenses) { m.emissive?.set(open ? 0xfff2e0 : 0x000000); m.emissiveIntensity = open ? 2.5 : 0; }
+    }
+  });
   for (const s of world.spaces) {
-    if (OPEN_AIR.test(s.name) || s.max[1] - s.min[1] < 2) continue;
+    if (OPEN_AIR.test(s.name) || /cistern/i.test(s.name) || s.max[1] - s.min[1] < 2) continue;
     const c = s.box.getCenter(new THREE.Vector3());
     world.bulbSpots.push({ name: s.name, pos: new THREE.Vector3(c.x, s.min[1] + 2.1, c.z), k: THREE.MathUtils.clamp((s.max[0] - s.min[0]) * (s.max[2] - s.min[2]) / 14, 0.3, 1) });
   }
@@ -496,7 +580,7 @@ async function load() {
   world.nav = createNav(world.phys.player);
   buildPlan();
   buildMenu();
-  import('./interact.js').then((m) => { m.initInteract(scene, camera, renderer, { world: world.phys.world }); world.phys.player.syncLeaves(); }).catch((err) => console.warn('interact unavailable', err));
+  import('./interact.js').then((m) => { m.initInteract(scene, camera, renderer, { world: world.phys.world }); world.phys.player.syncLeaves(); window.houseInteract.addVehicles(world.vehicles); }).catch((err) => console.warn('interact unavailable', err));
 
   orbit = new OrbitControls(camera, renderer.domElement);
   orbit.enableDamping = true;
@@ -510,6 +594,42 @@ async function load() {
   orbit.update();
   window.house.info = { triangles: Math.round(tris), colliders: world.phys.stats, ladders: world.phys.ladders, toneMapping: 'ACESFilmic', shadows: true, ao: AO, bulbs: world.bulbSpots.length };
   send('loaded');
+  loadSky();
+  // Staged loading: when the web copy lists late stages (tools/web/split_stages.mjs), walk right away and load cars afterwards
+  const stages = (root.userData.stages || []).map((file) => ({ file, done: false, pct: 0 }));
+  window.house.info.stages = stages;
+  for (const st of stages) loadStage(st, new URL(url, location.href));
+}
+
+function loadStage(st, base) {
+  const chip = Object.assign(document.createElement('div'), { className: 'glass', id: 'stageChip', textContent: 'Loading cars' });
+  Object.assign(chip.style, { position: 'fixed', left: '50%', bottom: '10px', transform: 'translateX(-50%)', zIndex: 11, padding: '3px 10px', fontSize: '12px', pointerEvents: 'none' });
+  document.body.appendChild(chip);
+  const end = () => { st.done = true; chip.remove(); };
+  new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load(new URL(st.file, base).href, (g) => {
+    const sub = g.scene;
+    scene.add(sub);
+    sub.updateMatrixWorld(true);
+    let tris = 0;
+    sub.traverse((o) => {
+      const u = o.userData;
+      if (u.role) { const bx = new THREE.Box3().setFromObject(o); world.roleBoxes.push({ role: u.role, name: o.name, min: bx.min.toArray(), max: bx.max.toArray(), center: bx.getCenter(new THREE.Vector3()).toArray() }); }
+      if (u.role === 'car') world.vehicles.push(o);
+      if (o.isMesh) {
+        const own = u.mesh_of ? o.parent.userData : u;
+        o.castShadow = !(own.collider === 'none');
+        o.receiveShadow = true;
+        tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3;
+      }
+    });
+    world.phys.addLate(sub);
+    window.houseInteract?.addVehicles(world.vehicles);
+    window.house.info.triangles += Math.round(tris);
+    st.pct = 100;
+    end();
+  }, (e) => {
+    if (e.total) { st.pct = Math.round(100 * e.loaded / e.total); chip.textContent = `Loading cars: ${st.pct}%`; }
+  }, (err) => { console.warn('stage failed', st.file, err); st.failed = true; end(); });
 }
 
 requestAnimationFrame(frame);

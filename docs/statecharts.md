@@ -22,6 +22,9 @@ stateDiagram-v2
     paused --> walk : resume
     paused --> walk : teleport
     paused --> orbit : exitWalk
+    walk --> seated : sit
+    seated --> walk : stand
+    seated --> orbit : exitWalk
     error --> [*]
 ```
 
@@ -31,6 +34,7 @@ stateDiagram-v2
 | orbit | outside view. Target is the house centre; distance is clamped to at least the house bounding radius + 2 m, polar angle at most 85 degrees, so the camera can never enter the house or go under the ground | OrbitControls (drag, wheel) | player capsule frozen |
 | walk | first person. Capsule radius 0.30 m, height 1.70 m, eye 1.60 m above the feet | WASD move, Shift run, mouse look (pointer lock), wheel changes field of view only (35 to 75 degrees), never position | Rapier kinematic character controller, gravity, autostep 0.20 m, snap to ground 0.30 m, fixed 60 Hz step |
 | paused | walk interrupted; menu with the room list, help and the two buttons "Keep walking" and "View from outside" | menu clicks | player frozen in place |
+| seated | in the driver's seat of a parked Tesla in the garage, looking around from the cockpit | mouse or touch look only; E or the action button gets out | player capsule frozen beside the driver's door |
 | error | load failed; message visible; terminal | none | none |
 
 Events (the only ways in or out of a state):
@@ -43,6 +47,8 @@ Events (the only ways in or out of a state):
 | `pause` | pointer lock released (Esc) or the M key |
 | `resume` | click on the canvas or "Keep walking" |
 | `teleport(room)` | a room in the menu: the capsule lands at that room's `spawn` (from the GLB extras, a point checked free of walls and furniture), facing the room's centre |
+| `sit` | E (or the action button) while aiming at a parked car within reach: the hint reads "Get in Tesla Cybertruck" or "Get in Tesla Model 3" |
+| `stand` | E or the action button while seated: the capsule stands outside the driver's door |
 | `unstick` | the stuck detector (input held for 2 s with less than 1 cm of movement) or the R key: the capsule returns to the last grounded position that had 0.35 m of free radius; a fall below the lowest floor minus 1 m does the same |
 
 ## 2. Build pipeline

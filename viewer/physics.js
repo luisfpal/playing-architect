@@ -23,62 +23,69 @@ export async function createPhysics(root) {
   // Room door leaves are exported swung open (docs/glb_contract.md), so an open leaf can lie across a corridor narrower than
   // leaf + capsule. A leaf standing in its open pose is not solid for the player; the moment it moves (closing) it is.
   const leaves = []; // { c: open-pose centre (Vector3), h: half extents }
-  const ladders = []; // { n: outward normal (x, z), face: centre of the climbing face, t: across unit, half: half width, bottom, top }
+  const ladders = []; // { n: outward normal (x, z), face: centre of the climbing face, t: across unit, half: half width, gate, bottom, top }
   const inv = new THREE.Matrix4(), rel = new THREE.Matrix4(), v = new THREE.Vector3();
 
-  root.traverse((o) => {
-    if (o.userData.role === 'ladder' && o.userData.ladder_top !== undefined) {
-      const b = new THREE.Box3().setFromObject(o), c = b.getCenter(new THREE.Vector3());
-      const [fx, fy] = String(o.userData.ladder_front ?? '1,0').split(',').map(Number);
-      const n = new THREE.Vector2(fx, -fy).normalize(), t = new THREE.Vector2(-n.y, n.x); // IFC (x, y) -> glTF (x, -z)
-      const halfT = Math.abs(n.x) * (b.max.x - b.min.x) / 2 + Math.abs(n.y) * (b.max.z - b.min.z) / 2;
-      const half = Math.abs(t.x) * (b.max.x - b.min.x) / 2 + Math.abs(t.y) * (b.max.z - b.min.z) / 2;
-      ladders.push({ n, t, half, face: new THREE.Vector2(c.x + n.x * halfT, c.z + n.y * halfT), bottom: b.min.y, top: Number(o.userData.ladder_top) });
-    }
-    const kind = o.userData.collider;
-    if (!kind) return;
-    stats[kind]++;
-    if (kind === 'none') return;
-    if (kind === 'mesh') {
-      o.traverse((m) => {
-        if (!m.isMesh) return;
-        const pos = m.geometry.attributes.position, idx = m.geometry.index;
-        const verts = new Float32Array(pos.count * 3);
-        for (let i = 0; i < pos.count; i++) {
-          v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
-          verts.set([v.x, v.y, v.z], i * 3);
-        }
-        const ids = idx ? Uint32Array.from(idx.array) : Uint32Array.from({ length: pos.count }, (_, i) => i);
-        names.set(world.createCollider(RAPIER.ColliderDesc.trimesh(verts, ids)).handle, o.name);
-      });
-    } else {
-      // box: cuboid of the node's bounds in its own frame, so rotated furniture keeps its true footprint
-      inv.copy(o.matrixWorld).invert();
-      const b = new THREE.Box3();
-      o.traverse((m) => {
-        if (!m.isMesh) return;
-        rel.multiplyMatrices(inv, m.matrixWorld);
-        if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
-        b.union(m.geometry.boundingBox.clone().applyMatrix4(rel));
-      });
-      if (b.isEmpty()) return;
-      const c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3());
-      const p = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3();
-      o.matrixWorld.decompose(p, q, sc);
-      const wc = c.clone().multiply(sc).applyQuaternion(q).add(p);
-      const hx = Math.max(0.005, Math.abs(s.x * sc.x) / 2), hy = Math.max(0.005, Math.abs(s.y * sc.y) / 2), hz = Math.max(0.005, Math.abs(s.z * sc.z) / 2);
-      const col = world.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(wc.x, wc.y, wc.z).setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }));
-      names.set(col.handle, o.name);
-      if (o.userData.openable === 'door') leaves.push({ c: wc.clone(), h: [hx, hy, hz] });
-    }
-  });
+  function addColliders(base) {
+    base.traverse((o) => {
+      if ((o.userData.role === 'ladder' || o.userData.role === 'cistern_ladder') && o.userData.ladder_top !== undefined) {
+        const b = new THREE.Box3().setFromObject(o), c = b.getCenter(new THREE.Vector3());
+        const [fx, fy] = String(o.userData.ladder_front ?? '1,0').split(',').map(Number);
+        const n = new THREE.Vector2(fx, -fy).normalize(), t = new THREE.Vector2(-n.y, n.x); // IFC (x, y) -> glTF (x, -z)
+        const halfT = Math.abs(n.x) * (b.max.x - b.min.x) / 2 + Math.abs(n.y) * (b.max.z - b.min.z) / 2;
+        const half = Math.abs(t.x) * (b.max.x - b.min.x) / 2 + Math.abs(t.y) * (b.max.z - b.min.z) / 2;
+        // gate: the part (a floor hatch) that must be open to pass the top of this ladder (glTF names turn spaces into _)
+        const gate = o.userData.ladder_gate ? String(o.userData.ladder_gate).replace(/ /g, '_') : null;
+        ladders.push({ n, t, half, gate, face: new THREE.Vector2(c.x + n.x * halfT, c.z + n.y * halfT), bottom: b.min.y, top: Number(o.userData.ladder_top) });
+      }
+      const kind = o.userData.collider;
+      if (!kind) return;
+      stats[kind]++;
+      if (kind === 'none') return;
+      if (kind === 'mesh') {
+        o.traverse((m) => {
+          if (!m.isMesh) return;
+          const pos = m.geometry.attributes.position, idx = m.geometry.index;
+          const verts = new Float32Array(pos.count * 3);
+          for (let i = 0; i < pos.count; i++) {
+            v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
+            verts.set([v.x, v.y, v.z], i * 3);
+          }
+          const ids = idx ? Uint32Array.from(idx.array) : Uint32Array.from({ length: pos.count }, (_, i) => i);
+          names.set(world.createCollider(RAPIER.ColliderDesc.trimesh(verts, ids)).handle, o.name);
+        });
+      } else {
+        // box: cuboid of the node's bounds in its own frame, so rotated furniture keeps its true footprint
+        inv.copy(o.matrixWorld).invert();
+        const b = new THREE.Box3();
+        o.traverse((m) => {
+          if (!m.isMesh) return;
+          rel.multiplyMatrices(inv, m.matrixWorld);
+          if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+          b.union(m.geometry.boundingBox.clone().applyMatrix4(rel));
+        });
+        if (b.isEmpty()) return;
+        const c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3());
+        const p = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3();
+        o.matrixWorld.decompose(p, q, sc);
+        const wc = c.clone().multiply(sc).applyQuaternion(q).add(p);
+        const hx = Math.max(0.005, Math.abs(s.x * sc.x) / 2), hy = Math.max(0.005, Math.abs(s.y * sc.y) / 2), hz = Math.max(0.005, Math.abs(s.z * sc.z) / 2);
+        const col = world.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(wc.x, wc.y, wc.z).setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }));
+        names.set(col.handle, o.name);
+        if (o.userData.openable === 'door') leaves.push({ c: wc.clone(), h: [hx, hy, hz] });
+      }
+    });
+  }
+  addColliders(root);
 
   const body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, 100, 0));
   const collider = world.createCollider(RAPIER.ColliderDesc.capsule(HALF, RADIUS), body);
   const kcc = world.createCharacterController(0.01);
   kcc.enableAutostep(0.22, 0.12, false); // measured: a 0.18 m step is climbed, a 0.20 m one is not (Rapier capsule autostep), whatever maxHeight is
   kcc.enableSnapToGround(0.3);
-  kcc.setMaxSlopeClimbAngle(Math.PI * 40 / 180);
+  // After autostep lifts the capsule onto a 0.16 m riser, its round bottom rests on the tread nose with the axis ~0.23 m
+  // short of it; the contact normal leans atan(0.23 / 0.25) = 42.6 deg. 45 deg climbs smoothly at any partial joystick push.
+  kcc.setMaxSlopeClimbAngle(Math.PI * 45 / 180);
   kcc.setMinSlopeSlideAngle(Math.PI * 50 / 180);
   kcc.setSlideEnabled(true);
   kcc.setUp({ x: 0, y: 1, z: 0 });
@@ -120,10 +127,13 @@ export async function createPhysics(root) {
       feet.set(x, y, z);
       body.setTranslation({ x, y: y + HEIGHT / 2, z }, true);
       collider.setTranslation({ x, y: y + HEIGHT / 2, z });
-      player.vy = 0; player.vx = 0; player.vz = 0; player.safe.length = 0; player.climbing = null;
+      player.vy = 0; player.vx = 0; player.vz = 0; player.safe.length = 0; player.climbing = null; player.climbSign = 1; player.climbCooldown = null;
       world.step();
     },
     climbing: null, // the ladder being climbed, or null
+    climbSign: 1, // -1 when walking over an open floor hatch from the front side so continuing forward descends
+    climbCooldown: null,
+    gates: new Map(), // part name -> open (floor hatch gating the cistern ladder)
     // One fixed step. input: forward/right in [-1,1], run flag. Returns metres moved horizontally.
     step(input) {
       const r = input.run === true ? 1 : Math.min(1, Math.max(0, +input.run || 0)); // true/false from keys, 0..1 from the stick
@@ -139,7 +149,9 @@ export async function createPhysics(root) {
       const rate = (moving ? ACCEL : BRAKE) * STEP * (player.grounded ? 1 : 0.35);
       const ex = tx - player.vx, ez = tz - player.vz, el = Math.hypot(ex, ez);
       if (el <= rate) { player.vx = tx; player.vz = tz; } else { player.vx += ex / el * rate; player.vz += ez / el * rate; }
-      player.vy = player.grounded ? -1 : player.vy - GRAVITY * STEP;
+      // snapToGround(0.3) keeps a grounded capsule on the floor without a -1 m/s downward push; at -1 m/s a partial stick push
+      // had a steep downward slope that stopped Rapier's autostep on the first stair riser.
+      player.vy = player.grounded ? 0 : player.vy - GRAVITY * STEP;
       const want = { x: player.vx * STEP, y: player.vy * STEP, z: player.vz * STEP };
       if (leaves.length && leafSync++ % 15 === 0) syncLeaves();
       kcc.computeColliderMovement(collider, want);
@@ -172,22 +184,42 @@ export async function createPhysics(root) {
       if (!L) {
         for (const l of ladders) {
           const { off, lat } = rel(l), into = -(dx * l.n.x + dz * l.n.y);
-          if (Math.abs(lat) > l.half + 0.10 || feet.y < l.bottom - 0.3 || feet.y > l.top + 0.3) continue;
+          if (player.climbCooldown === l) {
+            if (into > 0.1) continue;
+            player.climbCooldown = null;
+          }
+          if (Math.abs(lat) > l.half + 0.15 || feet.y < l.bottom - 0.3 || feet.y > l.top + 0.3) continue;
           const below = feet.y < l.top - 0.3;
-          if ((below && off > 0 && off < 0.65 && into > 0.5) || (!below && off > -0.45 && off < 0.65 && into < -0.3)) { L = l; break; }
+          if (!below && l.gate && !player.gates.get(l.gate)) continue; // a shut lid: nobody climbs down through it
+          // Lower joystick threshold (0.15) and allow entering an open floor-hatch ladder from either side
+          const fromBack = !below && off > -0.45 && off < 0.65 && into < -0.15;
+          const fromFront = !below && !!l.gate && off > -0.10 && off < 0.75 && into > 0.15;
+          if ((below && off > 0 && off < 0.65 && into > 0.35) || fromBack || fromFront) {
+            L = l;
+            player.climbSign = fromFront ? -1 : 1;
+            if (fromFront && feet.y >= l.top - 0.005) feet.y = l.top - 0.05;
+            break;
+          }
         }
         if (!L) return false;
         player.climbing = L;
       }
-      const { off, lat } = rel(L), into = -(dx * L.n.x + dz * L.n.y);
+      const { off, lat } = rel(L);
+      const rawInto = -(dx * L.n.x + dz * L.n.y);
+      if (player.climbSign < 0 && rawInto < 0.05) player.climbSign = 1; // releasing forward restores normal up/down
+      const into = rawInto * player.climbSign;
       let mx = 0, my = 0, mz = 0;
       const toward = (dOff, speed) => { const k = THREE.MathUtils.clamp(dOff, -speed * STEP, speed * STEP); mx += L.n.x * k; mz += L.n.y * k; };
       if (feet.y < L.top - 0.005) {
-        if (into < -0.1 && feet.y <= L.bottom + 0.02) { player.climbing = null; return false; } // off the bottom rung: walk away
+        if (into < -0.1 && feet.y <= L.bottom + 0.02) {
+          if (player.climbSign < 0) player.climbCooldown = L;
+          player.climbing = null; player.climbSign = 1; return false;
+        } // off the bottom rung: walk away
         toward(CLIMB_OFF - off, 1.0);
         const k = THREE.MathUtils.clamp(-lat, -STEP, STEP); mx += L.t.x * k; mz += L.t.y * k;
         my = THREE.MathUtils.clamp(into, -1, 1) * CLIMB * STEP;
-        my = Math.min(my, L.top + 0.02 - feet.y);
+        // under a shut gate the head stops below the lid: the climber can wait on the ladder but not step out
+        my = Math.min(my, (L.gate && !player.gates.get(L.gate) ? L.top - HEIGHT - 0.05 : L.top + 0.02) - feet.y);
         if (feet.y + my < L.bottom) my = L.bottom - feet.y;
       } else if (into > 0.3) { // at the deck: step over the edge onto it
         toward(-RADIUS - 0.10 - off, WALK * into);
@@ -266,5 +298,7 @@ export async function createPhysics(root) {
       return { dist: hit.timeOfImpact, normal: hit.normal, point: pt, name: names.get(hit.collider.handle) };
     },
   };
-  return { world, player, stats, ladders: ladders.length };
+  /** Add colliders of a staged subtree loaded after the initial house scene; drops the route planner cache. */
+  const addLate = (base) => { base.updateMatrixWorld(true); addColliders(base); player.leafVersion++; world.step(); };
+  return { world, player, stats, ladders: ladders.length, addLate };
 }

@@ -309,7 +309,8 @@ def main():
         # f: contract extras
         bad = [i["name"] for i in items if (i["kind"] == "drawer" and not i["slide"]) or
                (i["kind"] == "window" and not (i["slide"] or i["openDeg"] is not None)) or
-               (i["kind"] not in ("drawer", "window") and i["closeDeg"] is None and not (i["swing"] and i["hinge"] in ("L", "R")))]
+               (i["kind"] == "hatch" and i["openDeg"] is None) or
+               (i["kind"] not in ("drawer", "window", "hatch") and i["closeDeg"] is None and not (i["swing"] and i["hinge"] in ("L", "R")))]
         check("f: every openable carries slide / hinge+swing / close_deg / window motion", not bad and len(items) > 0, f"{len(items)} parts, bad {bad[:5]}")
 
         # a: a room door

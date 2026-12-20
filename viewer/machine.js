@@ -3,7 +3,8 @@
 export const MACHINE = {
   loading: { loaded: 'orbit', failed: 'error' },
   orbit: { enterWalk: 'walk', teleport: 'walk' },
-  walk: { pause: 'paused', exitWalk: 'orbit', teleport: 'walk', unstick: 'walk' },
+  walk: { pause: 'paused', exitWalk: 'orbit', teleport: 'walk', unstick: 'walk', sit: 'seated' },
+  seated: { stand: 'walk', exitWalk: 'orbit' },
   paused: { resume: 'walk', teleport: 'walk', exitWalk: 'orbit' },
   error: {},
 };

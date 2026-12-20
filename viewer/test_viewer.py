@@ -1,6 +1,6 @@
 """Headless proof of the game viewer (playwright + Chromium). Run through `make viewer-test`.
 
-Spec: plan/r4_plan.md task C1 against docs/statecharts.md chart 1. Coordinates are glTF (x east, y up, z = -IFC y):
+Spec: docs/statecharts.md chart 1. Coordinates are glTF (x east, y up, z = -IFC y):
 the street is at z > 0, the house at z in [-20, 0].
 
  a  chart 1 == MACHINE            b  loaded -> orbit, no console errors         c  orbit clamp
@@ -398,15 +398,17 @@ def touch_climb(tag, mp, t, w, h, spawn, a, b):
     lx, ly = 80, h - 80  # The pinned stick centre (touch.js MARGIN + RADIUS); the old w*0.2, h*0.75 now falls outside the zone
     held, ok = False, True
     for k, (x, z, _y) in enumerate(wps):
+        prev = None
         for _ in range(250):
             p = mev("house.player")
             fx, _, fz = p["feet"]
-            if math.hypot(x - fx, z - fz) < 0.3:
+            if math.hypot(x - fx, z - fz) < 0.3 or (prev and seg_dist((x, z), prev, (fx, fz)) < 0.3):
                 if k == i:
                     t0 = mev("house.clock")
                 if k == j:
                     t1 = mev("house.clock")
                 break
+            prev = (fx, fz)
             err = wrap(math.atan2(-(x - fx), -(z - fz)) - p["yaw"])
             if abs(err) > 0.4 and held:  # sharp turn: let go of the stick, turn on the spot
                 t.up(1)

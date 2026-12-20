@@ -7,10 +7,10 @@
 //   1. prune unused vertex attributes (meshes carried up to 8 UV sets that no material reads) and unused data;
 //   2. dedup identical accessors, textures and materials; weld bit-identical vertices;
 //   3. PNG textures re-encoded as lossless WebP at full size (checked below: every pixel identical); JPEG textures are
-//      left byte for byte. Lossy WebP (q90, q95) was tried and dropped: compare_shots showed it in the 8x difference
-//      (rule: if any lossy step shows a visible difference, drop that step);
-//   4. EXT_meshopt_compression after quantization (positions 16 bit: 0.08 mm on a 5.3 m truck, 0.3 mm over a 20 m
-//      wall run; normals 12 bit, 'medium' filter: the 8-bit 'high' filter showed faint banding on the truck paint). Each mesh first moves to an unnamed child of its node, so the dequantization transform lands on that
+//      left byte for byte. Optional WEB_LOSSY=<quality> (e.g. 90) re-encodes only baseColor textures as lossy WebP while
+//      keeping normal, roughness and metalness maps lossless, verified against the raw scene with tools/web/compare_shots.py;
+//   4. EXT_meshopt_compression after quantization (positions 16 bit: 0.08 mm on a 5.5 m car, 0.3 mm over a 20 m
+//      wall run; normals 12 bit, 'medium' filter: the 8-bit 'high' filter showed faint banding on car paint). Each mesh first moves to an unnamed child of its node, so the dequantization transform lands on that
 //      child and every named node keeps its exact matrix (the viewer turns cabinet doors about their node origin).
 //      The child carries extras {mesh_of: 1}; viewer/main.js reads the shadow flag from its parent.
 // tools/web/compare_shots.py proves the result looks the same as build/house.glb at fixed views in the real viewer.
@@ -57,6 +57,15 @@ for (const [t, png] of pngs) {
     continue;
   }
   same++;
+}
+// Optional WEB_LOSSY=<quality> re-encodes only colour (baseColor) textures as lossy WebP.
+// Normal, roughness and metallic maps stay lossless so surface bumps and reflections stay exact.
+const LOSSY = Number(process.env.WEB_LOSSY ?? 0);
+if (LOSSY > 0) {
+  const sizeOf = () => doc.getRoot().listTextures().reduce((a, t) => a + (t.getImage()?.byteLength ?? 0), 0);
+  const b0 = sizeOf();
+  await doc.transform(textureCompress({ encoder: sharp, targetFormat: 'webp', slots: /^baseColorTexture$/, quality: LOSSY, effort: 100 }));
+  console.log(`lossy colour WebP q${LOSSY}: textures ${(b0 / 1e6).toFixed(1)} -> ${(sizeOf() / 1e6).toFixed(1)} MB`);
 }
 for (const n of doc.getRoot().listNodes()) {
   const m = n.getMesh();

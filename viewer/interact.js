@@ -5,9 +5,10 @@ import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 
 const NAME = /^(.*)__(drawer|door|fridge_door|window)_(\d+)$/;
-const NOUN = { drawer: 'drawer', door: 'door', fridge_door: 'fridge door', window: 'window' };
-const REACH = 2.4, ASSIST_REACH = 1.8, ASSIST_COS = Math.cos(THREE.MathUtils.degToRad(25));
-const SECONDS = { drawer: 0.4, door: 0.7, fridge_door: 0.7, window: 0.7 };
+const NOUN = { drawer: 'drawer', door: 'door', fridge_door: 'fridge door', window: 'window', hatch: 'cistern hatch' };
+const REACH = 2.6, ASSIST_REACH = 2.6, ASSIST_COS = Math.cos(THREE.MathUtils.degToRad(28));
+const SECONDS = { drawer: 0.4, door: 0.7, fridge_door: 0.7, window: 0.7, hatch: 1.0 };
+const X = new THREE.Vector3(1, 0, 0);
 const PLAYER_R = 0.3, PLAYER_H = 1.7;
 const Y = new THREE.Vector3(0, 1, 0);
 const ease = (x) => x * x * (3 - 2 * x);
@@ -45,7 +46,16 @@ export function initInteract(scene, camera, renderer, opts = {}) {
     const u = node.userData;
     const p0 = node.position.clone(), q0 = node.quaternion.clone();
     const e = { node, kind, group, name: node.name, t: 1, target: 1, from: 1, started: 0, collider: null, local: null, hint: null };
-    if (u.pivot_x !== undefined) {
+    if (kind === 'hatch') {
+      // Floor hatch exported CLOSED, hinged on a horizontal line along +x at IFC (y, z) = (pivot_y, pivot_z); opens by open_deg
+      const P = new THREE.Vector3(0, u.pivot_z ?? 0, -(u.pivot_y ?? 0)), rad = THREE.MathUtils.degToRad(u.open_deg ?? 172);
+      e.t = e.target = e.from = 0;
+      e.apply = (t) => {
+        const q = new THREE.Quaternion().setFromAxisAngle(X, rad * t);
+        node.quaternion.copy(q).multiply(q0);
+        node.position.copy(p0).sub(P).applyQuaternion(q).add(P);
+      };
+    } else if (u.pivot_x !== undefined) {
       // World-space vertices about a vertical pivot in IFC (x, y). A room door is exported OPEN and turns closed;
       // a hinged window is exported CLOSED and turns open by open_deg.
       const P = new THREE.Vector3(u.pivot_x, 0, -u.pivot_y), win = kind === 'window';
@@ -119,12 +129,14 @@ export function initInteract(scene, camera, renderer, opts = {}) {
     const pose = colliderPose(e, e.target);
     world.removeCollider(e.collider, true); // rebuilt rather than moved: a moved parentless collider is not seen by queries until the next broad phase refresh
     e.collider = makeCollider(pose);
+    // An open floor hatch swings flat onto the garage floor (172 deg) so you can approach from either side; disable its collider while open
+    if (e.kind === 'hatch') e.collider.setEnabled(e.target === 0);
   }
   /** True when the player stands where the leaf would be at state t (so it must not move there). A window never traps:
    * its sash swings above the sill and a person opening it stands in front, where an outward sash passes. */
   function wouldTrap(e, t) {
     const f = window.house?.player?.feet;
-    if (e.kind === 'window' || !e.collider || !f) return false;
+    if (e.kind === 'window' || e.kind === 'hatch' || !e.collider || !f) return false;
     const pose = colliderPose(e, t);
     const inv = new THREE.Matrix4().compose(pose.c, pose.q, new THREE.Vector3(1, 1, 1)).invert();
     const p = new THREE.Vector3(f[0], f[1], f[2]).applyMatrix4(inv);
@@ -139,12 +151,20 @@ export function initInteract(scene, camera, renderer, opts = {}) {
     const hit = world.castRay(new RAPIER.Ray(o, d), dist, true, undefined, undefined, undefined, undefined, (c) => c.parent() === null);
     return !hit || hit.timeOfImpact > dist - 0.08;
   };
+  // Parked cars the player can enter. Picked by their bounding box so high-poly bodies stay fast to hover.
+  const vehicles = [];
+  const ray3 = new THREE.Ray();
   /** The part under the aim ray (origin, direction), else the nearest one the player is plausibly pointing at. */
   function pick(origin, dir) {
     raycaster.set(origin, dir);
     raycaster.far = REACH;
     for (const h of raycaster.intersectObjects(meshes, false)) {
       if (free(origin, dir, h.distance)) return byMesh.get(h.object.uuid);
+    }
+    ray3.set(origin, dir);
+    for (const v of vehicles) {
+      const hit = ray3.intersectBox(v.box, new THREE.Vector3());
+      if (hit && hit.distanceTo(origin) <= REACH) return v;
     }
     let best = null, bestCos = ASSIST_COS;
     const c = new THREE.Vector3(), to = new THREE.Vector3(), box = new THREE.Box3();
@@ -167,13 +187,24 @@ export function initInteract(scene, camera, renderer, opts = {}) {
 
   // ---------- animation ----------
   const clock = () => performance.now() / 1000;
+  /** True when the player's feet stand over the closed hatch (opening it would drop them into the hole). */
+  function standsOn(e) {
+    const f = window.house?.player?.feet;
+    if (!f) return false;
+    const b = new THREE.Box3().setFromObject(e.node);
+    return f[0] > b.min.x - PLAYER_R && f[0] < b.max.x + PLAYER_R && f[2] > b.min.z - PLAYER_R && f[2] < b.max.z + PLAYER_R && Math.abs(f[1] - b.max.y) < 0.3;
+  }
   function toggle(e) {
     if (!e) return false;
+    if (e.kind === 'vehicle') { dispatchEvent(new CustomEvent('house:vehicle', { detail: { node: e.node, label: e.label } })); return true; }
     const next = e.target ? 0 : 1;
+    if (e.kind === 'hatch' && next === 1 && standsOn(e)) { flash('Stand off the hatch to open it'); return false; }
     if (wouldTrap(e, next)) { flash('You are in the way'); return false; }
     e.from = e.t;
     e.target = next;
     e.started = clock();
+    // other modules follow a part's state (the cistern lights, the ladder gate): one event, sent when the move starts
+    dispatchEvent(new CustomEvent('house:part', { detail: { name: e.name, kind: e.kind, open: next === 1 } }));
     return true;
   }
   function tick() {
@@ -212,7 +243,7 @@ export function initInteract(scene, camera, renderer, opts = {}) {
     if (clock() < flashUntil) return;
     if (!hovered) { hint.style.display = 'none'; return; }
     const verb = hovered.target ? 'Close' : 'Open';
-    hint.textContent = `${touch ? '' : '[E] '}${verb} ${NOUN[hovered.kind]}`;
+    hint.textContent = hovered.kind === 'vehicle' ? `${touch ? '' : '[E] '}Get in ${hovered.label}` : `${touch ? '' : '[E] '}${verb} ${NOUN[hovered.kind]}`;
     hint.style.display = 'block';
   }, 120);
 
@@ -245,6 +276,15 @@ export function initInteract(scene, camera, renderer, opts = {}) {
   const find = (name) => entries.find((e) => e.name === name);
   window.houseInteract = {
     interact: () => interact(),
+    /** Register the parked cars (including when they arrive in a staged load). */
+    addVehicles: (nodes) => {
+      for (const n of nodes) {
+        if (vehicles.some((v) => v.node === n)) continue;
+        const label = /Cybertruck/i.test(n.name) ? 'Tesla Cybertruck' : /Model.?3/i.test(n.name) ? 'Tesla Model 3' : /Model.?Y/i.test(n.name) ? 'Tesla Model Y' : n.name.replace(/_/g, ' ');
+        vehicles.push({ kind: 'vehicle', node: n, name: n.name, label, box: new THREE.Box3().setFromObject(n), t: 0, target: 0 });
+      }
+    },
+    get vehicles() { return vehicles.map((v) => v.name); },
     get target() { return hovered?.name ?? null; },
     /** True when E would refuse this part: its next pose would stand where the player is. The tests use it to reject
      *  a hint-named spot the game itself would not act on (a drawer whose slide reaches the player's feet). */

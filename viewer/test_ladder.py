@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_viewer import ROOT, Touch, serve, watch  # noqa: E402
 
 OUT = ROOT / "build" / "r10" / "ladder.json"
-TERRACE = 6.40
+TERRACE = 6.62  # finished terrace porcelain floor on pedestals (0.22 m above structural slab at 6.40)
 FACE_LADDER = math.pi / 2  # yaw that looks toward -x (glTF), into the ladder on the laundry's east face
 
 
@@ -153,8 +153,8 @@ def main():
         page.evaluate("house.send('enterWalk')")
         page.wait_for_function('house.state==="walk" && house.player', timeout=60000)
         rec["ladders"] = page.evaluate("house.info.ladders")
-        if rec["ladders"] != 1:
-            bad.append(f"the GLB has {rec['ladders']} climbable ladders, want 1")
+        if rec["ladders"] != 2:
+            bad.append(f"the GLB has {rec['ladders']} climbable ladders, want 2 (terrace and cistern)")
         gates = page.evaluate("house.byRole('security_door').map((b) => b.name)")
         rec["gate"] = gates
         # glTF node names carry underscores for spaces (the GLB export sanitises IFC names)

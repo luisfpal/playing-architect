@@ -6,7 +6,7 @@ models, textures and libraries under their own licences.
 ## CC BY 4.0 models (Sketchfab)
 
 Licence: https://creativecommons.org/licenses/by/4.0/. Changes common to all: converted to GLB, scaled to metres,
-origin moved to the bottom centre, then compressed for the web (meshopt, lossless WebP). Further changes per model:
+origin moved to the bottom centre, then compressed for the web (meshopt, WebP q90 on base colour, lossless on normals and roughness). Further changes per model:
 
 | Model | Author | Source | Changes |
 |---|---|---|---|
@@ -25,8 +25,8 @@ origin moved to the bottom centre, then compressed for the web (meshopt, lossles
 | Water Tank | Arling | https://sketchfab.com/3d-models/f44007d8b4a94e9d924bc5ee93480169 | Converted, scaled to 2.2 m total height |
 | Pool Lounge Chair | CadmiumCoffee | https://sketchfab.com/3d-models/2ab5992a50404cd6a7bc33ef346a7be4 | Converted to GLB, scaled uniformly to the lounger footprint |
 | Coat Hooks | Lucy Greenhill | https://sketchfab.com/3d-models/8f7d1f50c15540cc96a702bfb6f9309e | Converted, no scale change |
-| Tesla Cybertruck | TAIGA-ZOE | https://sketchfab.com/3d-models/tesla-cybertruck-8950fc178e254c9198b2a8555ef1590a | Converted, turned to face +z, scaled to 5.50 m long (0.97 of real size, so the walkway past its nose stays open) |
-| 2021 Tesla Model Y | tonielpro520 | https://sketchfab.com/3d-models/2021-tesla-model-y-59e2ead369984b1a85c800ff6cf6789d | Converted, no scale change (already in metres) |
+| Tesla Cybertruck | TAIGA-ZOE | https://sketchfab.com/3d-models/tesla-cybertruck-8950fc178e254c9198b2a8555ef1590a | Converted, turned to face +z, scaled to 5.50 m long (0.97 of real size, so the walkway past its nose stays open), flat stainless panel normals, wheel-hub backing, triangular side mirrors, windshield wiper, 2024+ cabin interior (high-poly squircle steer-by-wire wheel, multi-tier Alcantara/tactical-white dash with ambient LED strip, 18.5-inch Starbase UI screen, angular tambour center console, Tactical Grey seats and seatbelts), Starbase TX rear plate |
+| Tesla Model 3 (Realistic Graphics) | ChoochooLi-sketchfab | https://sketchfab.com/3d-models/4cf4fa457fbe4f32808348d7b8a13939 | Converted, normalized to 4.694 m x 2.089 m x 1.443 m, double-sided automotive glass, emissive 15-inch center UI screen, Pearl White clearcoat, English material names, Starbase TX rear plate |
 
 ## CC0 models and HDRI (Poly Haven)
 

@@ -30,11 +30,14 @@ into `_`. Frames below are the Blender frame before export (front = local -Y); i
 | `<parent>__window_<i>` | `opening` = `sliding` with `slide` (metres), `slide_x`, `slide_y` (IFC unit direction of the slide); or `opening` = `hinged` with `pivot_x`, `pivot_y` (IFC metres, hinge axis), `open_deg` (degrees counter-clockwise about +z, closed to open) | Operable window sash, exported CLOSED with world-space vertices and node origin at 0 (like a room door). Sliding sashes slide `slide` metres along the wall run; hinged sashes turn about the jamb. `collider` = box, which `interact.js` replaces with one that follows the sash |
 | `<parent>` (window, no `__window_` child) | `opening` = `fixed` | A fixed window or pane (fixed sashes, louvres, fixed lantern glass): it never moves and carries no openable child. A whole fixed window has `collider` = mesh. The fixed half of a moving window (`<parent> fixed`) has `collider` = none: it is glass in front of the sash and must not block the aim ray; the wall under its sill blocks the player |
 | room door leaf (`ifc` = IfcDoor, swing doors only) | `openable` = `door`, `pivot_x`, `pivot_y` (IFC metres, hinge axis), `close_deg` (counter-clockwise about +z) | Exported OPEN (vertices in world space, node origin at 0). The viewer closes it by turning `close_deg` about the pivot and starts open so every doorway is clear. Its `collider` = box follows the leaf: closed it blocks the opening, open it hugs the wall. Rolling and sliding doors are not openable |
+| floor hatch (`role` = `cistern_hatch`) | `openable` = `hatch`, `pivot_y`, `pivot_z` (IFC metres, horizontal hinge axis along +x), `open_deg` (172 degrees) | Exported CLOSED. Swings 172 degrees flat onto the garage floor so you can approach the cistern ladder from either side; its collider is disabled while open. Linked ceiling lights (`light_of`) turn on and glow (`cistern_lens`) while open, and the gated ladder (`ladder_gate`) unlocks |
+| parked cars (`role` = `car`) | `collider` = `box`, `fitted` = `asset` | Aiming within reach offers `[E] Get in <car>`; pressing E switches to `seated` mode in the driver's seat looking around from the cockpit, and E again exits beside the driver's door |
 
 Rules the runtime applies: a part toggles by E, a click (locked pointer: the centre ray; otherwise the pointer), a tap, or
-`houseInteract.interact()` (touch button). Reach 2.4 m, occluded by walls through the Rapier ray, with a 25 degree aim assist
-inside 1.8 m. A door refuses to move into the player (`You are in the way`) and a door whose move ends on the player reverses.
+`houseInteract.interact()` (touch button). Reach 2.6 m, occluded by walls through the Rapier ray, with a 28 degree aim assist
+inside 2.6 m. A door refuses to move into the player (`You are in the way`) and a door whose move ends on the player reverses.
+A hatch refuses to open if you are standing on it (`Stand off the hatch to open it`).
 A window never refuses: its sash swings above the sill and the person opening it stands in front of the sweep.
-Hover hint `[E] Open drawer` (phones: `Open drawer`). Windows use the same triggers and the noun `window` (`[E] Open
+Hover hint `[E] Open drawer` (phones: `Open drawer`), `[E] Open cistern hatch`, or `[E] Get in Tesla Cybertruck`. Windows use the same triggers and the noun `window` (`[E] Open
 window`); `opening` in the sink: `sliding` (sliding sash), `hinged` (hinged sash), `fixed` (never moves).
 `window.houseInteract` is the hook for tests and the touch button.
